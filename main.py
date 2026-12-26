@@ -6,6 +6,7 @@ import uuid
 from typing import Any, Literal, Optional
 
 from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
@@ -72,6 +73,16 @@ app = FastAPI(
     description="Multi-provider OpenAI-compatible AI Gateway",
     version="2.0.0",
     lifespan=lifespan,
+)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "http://localhost:5177",
+        "http://127.0.0.1:5177",
+    ],
+    allow_credentials=False,
+    allow_methods=["*"],
+    allow_headers=["*"],
 )
 
 
