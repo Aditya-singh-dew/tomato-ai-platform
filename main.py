@@ -79,6 +79,7 @@ app.add_middleware(
     allow_origins=[
         "http://localhost:5177",
         "http://127.0.0.1:5177",
+        "https://tomato-ai-react.onrender.com",
     ],
     allow_credentials=False,
     allow_methods=["*"],
