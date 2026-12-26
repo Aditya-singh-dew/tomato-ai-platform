@@ -1,0 +1,62 @@
+
+import os
+from dotenv import load_dotenv
+from openai import AsyncOpenAI
+
+# Load environment variables
+load_dotenv()
+
+# Read API keys
+OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
+
+# Read model names
+OPENAI_MODEL = os.getenv("OPENAI_MODEL")
+GEMINI_MODEL = os.getenv("GEMINI_MODEL")
+
+DEFAULT_PROVIDER = os.getenv("DEFAULT_PROVIDER", "openai")
+
+# OpenAI client
+openai_client = (
+    AsyncOpenAI(api_key=OPENAI_API_KEY)
+    if OPENAI_API_KEY else None
+)
+
+# Gemini client using Google's OpenAI-compatible endpoint
+gemini_client = (
+    AsyncOpenAI(
+        api_key=GEMINI_API_KEY,
+        base_url="https://generativelanguage.googleapis.com/v1beta/openai/"
+    )
+    if GEMINI_API_KEY else None
+)
+
+
+def get_provider(requested_model):
+
+    if requested_model == "openai":
+        provider = "openai"
+
+    elif requested_model == "gemini":
+        provider = "gemini"
+
+    else:
+        provider = DEFAULT_PROVIDER
+
+    if provider == "openai":
+        client = openai_client
+        model = OPENAI_MODEL
+
+    elif provider == "gemini":
+        client = gemini_client
+        model = GEMINI_MODEL
+
+    else:
+        raise ValueError("Invalid DEFAULT_PROVIDER configuration.")
+
+    if client is None or not model:
+        raise ValueError(
+            f"{provider} is not configured. Check your .env file."
+        )
+
+    return client, model, provider

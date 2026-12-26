@@ -1,0 +1,859 @@
+
+
+# from fastapi import FastAPI, HTTPException
+# from fastapi.responses import StreamingResponse
+# from pydantic import BaseModel
+# from typing import Literal, Optional
+# from providers.llm import get_provider_candidates
+
+# import time
+# import uuid
+# import json
+
+
+# app = FastAPI(
+#     title="Tomato AI Platform",
+#     description="Multi-provider OpenAI-compatible AI Gateway",
+#     version="2.0.0"
+# )
+
+
+# class ChatMessage(BaseModel):
+#     role: Literal["system", "developer", "user", "assistant"]
+#     content: str
+
+
+# class ChatCompletionRequest(BaseModel):
+#     model: str = "auto"
+#     messages: list[ChatMessage]
+#     stream: bool = False
+#     temperature: Optional[float] = None
+#     max_tokens: Optional[int] = None
+
+
+# @app.get("/")
+# def home():
+#     return {
+#         "message": "Welcome to Tomato AI Platform!"
+#     }
+
+
+# @app.get("/health")
+# def health_check():
+#     return {
+#         "status": "healthy",
+#         "service": "Tomato AI Gateway"
+#     }
+
+
+# @app.post("/v1/chat/completions")
+# async def chat_completions(request: ChatCompletionRequest):
+
+#     request_id = "chatcmpl-" + uuid.uuid4().hex
+#     created_time = int(time.time())
+
+#     # Select provider
+    
+#     try:
+#         provider_candidates = get_provider_candidates(
+#         request.model
+#         )
+
+#         client, actual_model, provider = provider_candidates[0]
+
+#     except ValueError as error:
+#         raise HTTPException(
+#             status_code=503,
+#             detail=str(error)
+#         )
+#     messages = [
+#         message.model_dump()
+#         for message in request.messages
+#     ]
+
+#     parameters = {
+#         "model": actual_model,
+#         "messages": messages,
+#     }
+
+#     if request.temperature is not None:
+#         parameters["temperature"] = request.temperature
+
+#     if request.max_tokens is not None:
+#         if provider == "openai":
+#             parameters["max_completion_tokens"] = request.max_tokens
+#         else:
+#             parameters["max_tokens"] = request.max_tokens
+
+#     # STREAMING RESPONSE
+#     if request.stream:
+
+#         try:
+#             provider_stream = await client.chat.completions.create(
+#                 **parameters,
+#                 stream=True
+#             )
+#         except Exception:
+#             raise HTTPException(
+#                 status_code=502,
+#                 detail=f"{provider} provider request failed"
+#             )
+
+#         async def generate_stream():
+
+#             role_chunk = {
+#                 "id": request_id,
+#                 "object": "chat.completion.chunk",
+#                 "created": created_time,
+#                 "model": actual_model,
+#                 "choices": [{
+#                     "index": 0,
+#                     "delta": {"role": "assistant"},
+#                     "finish_reason": None
+#                 }]
+#             }
+
+#             yield f"data: {json.dumps(role_chunk)}\n\n"
+
+#             finish_reason = "stop"
+
+#             try:
+#                 async for chunk in provider_stream:
+
+#                     if not chunk.choices:
+#                         continue
+
+#                     choice = chunk.choices[0]
+
+#                     if choice.delta.content:
+#                         output_chunk = {
+#                             "id": request_id,
+#                             "object": "chat.completion.chunk",
+#                             "created": created_time,
+#                             "model": actual_model,
+#                             "choices": [{
+#                                 "index": 0,
+#                                 "delta": {
+#                                     "content": choice.delta.content
+#                                 },
+#                                 "finish_reason": None
+#                             }]
+#                         }
+
+#                         yield f"data: {json.dumps(output_chunk)}\n\n"
+
+#                     if choice.finish_reason:
+#                         finish_reason = choice.finish_reason
+
+#             except Exception:
+#                 error_event = {
+#                     "error": {
+#                         "message": "Provider streaming failed",
+#                         "type": "server_error"
+#                     }
+#                 }
+
+#                 yield f"data: {json.dumps(error_event)}\n\n"
+#                 return
+
+#             final_chunk = {
+#                 "id": request_id,
+#                 "object": "chat.completion.chunk",
+#                 "created": created_time,
+#                 "model": actual_model,
+#                 "choices": [{
+#                     "index": 0,
+#                     "delta": {},
+#                     "finish_reason": finish_reason
+#                 }]
+#             }
+
+#             yield f"data: {json.dumps(final_chunk)}\n\n"
+#             yield "data: [DONE]\n\n"
+
+#         return StreamingResponse(
+#             generate_stream(),
+#             media_type="text/event-stream"
+#         )
+
+
+#     try:
+#         response = await client.chat.completions.create(
+#             **parameters
+#         )
+#     except Exception as error:
+#         print(f"\nGEMINI/API ERROR: {type(error).__name__}: {error}\n")
+#         raise HTTPException(
+#             status_code=502,
+#             detail=f"{provider} provider request failed"
+#         )
+
+#     usage = response.usage
+
+#     if usage:
+#         prompt_tokens = usage.prompt_tokens
+#         completion_tokens = usage.completion_tokens
+#         total_tokens = usage.total_tokens
+#     else:
+#         prompt_tokens = 0
+#         completion_tokens = 0
+#         total_tokens = 0
+
+#     return {
+#         "id": request_id,
+#         "object": "chat.completion",
+#         "created": created_time,
+#         "model": actual_model,
+#         "choices": [{
+#             "index": 0,
+#             "message": {
+#                 "role": "assistant",
+#                 "content": response.choices[0].message.content
+#             },
+#             "finish_reason": response.choices[0].finish_reason
+#         }],
+#         "usage": {
+#             "prompt_tokens": prompt_tokens,
+#             "completion_tokens": completion_tokens,
+#             "total_tokens": total_tokens
+#         }
+#     }
+# import asyncio
+# from fastapi import FastAPI, HTTPException
+# from fastapi.responses import StreamingResponse
+# from pydantic import BaseModel
+# from typing import Literal, Optional
+# from providers.llm import get_provider_candidates
+
+# import time
+# import uuid
+# import json
+
+# def is_retryable_error(error):
+#     status_code = getattr(error, "status_code", None)
+
+#     body = getattr(error, "body", None) or {}
+
+#     error_info = (
+#         body.get("error", {})
+#         if isinstance(body, dict)
+#         else {}
+#     )
+
+#     error_code = (
+#         getattr(error, "code", None)
+#         or error_info.get("code")
+#     )
+
+#     # Do not retry exhausted account quota
+#     if error_code == "insufficient_quota":
+#         return False
+
+#     # Retry temporary HTTP failures
+#     if status_code in (408, 409, 429):
+#         return True
+
+#     if status_code is not None and status_code >= 500:
+#         return True
+
+#     # Retry temporary network failures
+#     return type(error).__name__ in (
+#         "APITimeoutError",
+#         "APIConnectionError",
+#         "ConnectTimeout",
+#         "ReadTimeout",
+#     )
+
+# app = FastAPI(
+#     title="Tomato AI Platform",
+#     description="Multi-provider OpenAI-compatible AI Gateway",
+#     version="2.0.0"
+# )
+
+
+# class ChatMessage(BaseModel):
+#     role: Literal["system", "developer", "user", "assistant"]
+#     content: str
+
+
+# class ChatCompletionRequest(BaseModel):
+#     model: str = "auto"
+#     messages: list[ChatMessage]
+#     stream: bool = False
+#     temperature: Optional[float] = None
+#     max_tokens: Optional[int] = None
+
+
+# @app.get("/")
+# def home():
+#     return {
+#         "message": "Welcome to Tomato AI Platform!"
+#     }
+
+
+# @app.get("/health")
+# def health_check():
+#     return {
+#         "status": "healthy",
+#         "service": "Tomato AI Gateway"
+#     }
+
+
+# @app.post("/v1/chat/completions")
+# async def chat_completions(request: ChatCompletionRequest):
+
+#     request_id = "chatcmpl-" + uuid.uuid4().hex
+#     created_time = int(time.time())
+
+#     # Select provider
+#     try:
+#         provider_candidates = get_provider_candidates(
+#             request.model
+#         )
+
+#         client, actual_model, provider = provider_candidates[0]
+
+#     except ValueError as error:
+#         raise HTTPException(
+#             status_code=503,
+#             detail=str(error)
+#         )
+
+#     messages = [
+#         message.model_dump()
+#         for message in request.messages
+#     ]
+
+#     parameters = {
+#         "model": actual_model,
+#         "messages": messages,
+#     }
+
+#     if request.temperature is not None:
+#         parameters["temperature"] = request.temperature
+
+#     if request.max_tokens is not None:
+#         if provider == "openai":
+#             parameters["max_completion_tokens"] = request.max_tokens
+#         else:
+#             parameters["max_tokens"] = request.max_tokens
+
+#     # STREAMING RESPONSE
+#     if request.stream:
+
+#         try:
+#             provider_stream = await client.chat.completions.create(
+#                 **parameters,
+#                 stream=True
+#             )
+#         except Exception:
+#             raise HTTPException(
+#                 status_code=502,
+#                 detail=f"{provider} provider request failed"
+#             )
+
+#         async def generate_stream():
+
+#             role_chunk = {
+#                 "id": request_id,
+#                 "object": "chat.completion.chunk",
+#                 "created": created_time,
+#                 "model": actual_model,
+#                 "choices": [{
+#                     "index": 0,
+#                     "delta": {"role": "assistant"},
+#                     "finish_reason": None
+#                 }]
+#             }
+
+#             yield f"data: {json.dumps(role_chunk)}\n\n"
+
+#             finish_reason = "stop"
+
+#             try:
+#                 async for chunk in provider_stream:
+
+#                     if not chunk.choices:
+#                         continue
+
+#                     choice = chunk.choices[0]
+
+#                     if choice.delta.content:
+#                         output_chunk = {
+#                             "id": request_id,
+#                             "object": "chat.completion.chunk",
+#                             "created": created_time,
+#                             "model": actual_model,
+#                             "choices": [{
+#                                 "index": 0,
+#                                 "delta": {
+#                                     "content": choice.delta.content
+#                                 },
+#                                 "finish_reason": None
+#                             }]
+#                         }
+
+#                         yield f"data: {json.dumps(output_chunk)}\n\n"
+
+#                     if choice.finish_reason:
+#                         finish_reason = choice.finish_reason
+
+#             except Exception:
+#                 error_event = {
+#                     "error": {
+#                         "message": "Provider streaming failed",
+#                         "type": "server_error"
+#                     }
+#                 }
+
+#                 yield f"data: {json.dumps(error_event)}\n\n"
+#                 return
+
+#             final_chunk = {
+#                 "id": request_id,
+#                 "object": "chat.completion.chunk",
+#                 "created": created_time,
+#                 "model": actual_model,
+#                 "choices": [{
+#                     "index": 0,
+#                     "delta": {},
+#                     "finish_reason": finish_reason
+#                 }]
+#             }
+
+#             yield f"data: {json.dumps(final_chunk)}\n\n"
+#             yield "data: [DONE]\n\n"
+
+#         return StreamingResponse(
+#             generate_stream(),
+#             media_type="text/event-stream"
+#         )
+
+# # NORMAL RESPONSE WITH RETRIES AND FALLBACK
+
+# response = None
+# last_error = None
+
+# for candidate_client, candidate_model, candidate_provider in provider_candidates:
+
+#     candidate_parameters = {
+#         "model": candidate_model,
+#         "messages": messages,
+#     }
+
+#     if request.temperature is not None:
+#         candidate_parameters["temperature"] = request.temperature
+
+#     if request.max_tokens is not None:
+#         if candidate_provider == "openai":
+#             candidate_parameters["max_completion_tokens"] = request.max_tokens
+#         else:
+#             candidate_parameters["max_tokens"] = request.max_tokens
+
+#     for attempt in range(3):
+
+#         try:
+#             print(
+#                 f"Trying {candidate_provider}, "
+#                 f"attempt {attempt + 1}/3"
+#             )
+
+#             response = await candidate_client.chat.completions.create(
+#                 **candidate_parameters
+#             )
+
+#             provider = candidate_provider
+#             actual_model = candidate_model
+
+#             print(f"Successful provider: {provider}")
+#             break
+
+#         except Exception as error:
+#             last_error = error
+
+#             print(
+#                 f"{candidate_provider} failed: "
+#                 f"{type(error).__name__}: {error}"
+#             )
+
+#             if not is_retryable_error(error):
+#                 print("Permanent error. Moving to next provider.")
+#                 break
+
+#             if attempt < 2:
+#                 delay = 2 ** attempt
+
+#                 print(f"Retrying in {delay} seconds...")
+#                 await asyncio.sleep(delay)
+
+#     if response is not None:
+#         break
+
+# if response is None:
+#     raise HTTPException(
+#         status_code=502,
+#         detail="All available AI providers failed."
+#     )
+
+#     usage = response.usage
+
+#     if usage:
+#         prompt_tokens = usage.prompt_tokens
+#         completion_tokens = usage.completion_tokens
+#         total_tokens = usage.total_tokens
+#     else:
+#         prompt_tokens = 0
+#         completion_tokens = 0
+#         total_tokens = 0
+
+#     return {
+#         "id": request_id,
+#         "object": "chat.completion",
+#         "created": created_time,
+#         "model": actual_model,
+#         "choices": [{
+#             "index": 0,
+#             "message": {
+#                 "role": "assistant",
+#                 "content": response.choices[0].message.content
+#             },
+#             "finish_reason": response.choices[0].finish_reason
+#         }],
+#         "usage": {
+#             "prompt_tokens": prompt_tokens,
+#             "completion_tokens": completion_tokens,
+#             "total_tokens": total_tokens
+#         }
+#     }
+
+
+
+import asyncio
+import json
+import time
+import uuid
+from typing import Literal, Optional
+
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel
+
+from providers.llm import get_provider_candidates
+from providers.circuit_breaker import circuit_breakers
+
+
+def is_retryable_error(error):
+    status_code = getattr(error, "status_code", None)
+    body = getattr(error, "body", None) or {}
+
+    error_info = (
+        body.get("error", {})
+        if isinstance(body, dict)
+        else {}
+    )
+
+    error_code = (
+        getattr(error, "code", None)
+        or error_info.get("code")
+    )
+
+    # Do not retry exhausted account quota
+    if error_code == "insufficient_quota":
+        return False
+
+    # Retry temporary HTTP failures
+    if status_code in (408, 409, 429):
+        return True
+
+    if status_code is not None and status_code >= 500:
+        return True
+
+    # Retry temporary network failures
+    return type(error).__name__ in (
+        "APITimeoutError",
+        "APIConnectionError",
+        "ConnectTimeout",
+        "ReadTimeout",
+    )
+
+
+app = FastAPI(
+    title="Tomato AI Platform",
+    description="Multi-provider OpenAI-compatible AI Gateway",
+    version="2.0.0"
+)
+
+
+class ChatMessage(BaseModel):
+    role: Literal["system", "developer", "user", "assistant"]
+    content: str
+
+
+class ChatCompletionRequest(BaseModel):
+    model: str = "auto"
+    messages: list[ChatMessage]
+    stream: bool = False
+    temperature: Optional[float] = None
+    max_tokens: Optional[int] = None
+
+
+@app.get("/")
+def home():
+    return {
+        "message": "Welcome to Tomato AI Platform!"
+    }
+
+
+@app.get("/health")
+def health_check():
+    return {
+        "status": "healthy",
+        "service": "Tomato AI Gateway"
+    }
+
+
+@app.post("/v1/chat/completions")
+async def chat_completions(request: ChatCompletionRequest):
+
+    request_id = "chatcmpl-" + uuid.uuid4().hex
+    created_time = int(time.time())
+
+    # Select provider
+    try:
+        provider_candidates = get_provider_candidates(request.model)
+        client, actual_model, provider = provider_candidates[0]
+    except ValueError as error:
+        raise HTTPException(
+            status_code=503,
+            detail=str(error)
+        )
+
+    messages = [
+        message.model_dump()
+        for message in request.messages
+    ]
+
+    parameters = {
+        "model": actual_model,
+        "messages": messages,
+    }
+
+    if request.temperature is not None:
+        parameters["temperature"] = request.temperature
+
+    if request.max_tokens is not None:
+        if provider == "openai":
+            parameters["max_completion_tokens"] = request.max_tokens
+        else:
+            parameters["max_tokens"] = request.max_tokens
+
+    # STREAMING RESPONSE
+    if request.stream:
+        try:
+            provider_stream = await client.chat.completions.create(
+                **parameters,
+                stream=True
+            )
+        except Exception:
+            raise HTTPException(
+                status_code=502,
+                detail=f"{provider} provider request failed"
+            )
+
+        async def generate_stream():
+            role_chunk = {
+                "id": request_id,
+                "object": "chat.completion.chunk",
+                "created": created_time,
+                "model": actual_model,
+                "choices": [{
+                    "index": 0,
+                    "delta": {"role": "assistant"},
+                    "finish_reason": None
+                }]
+            }
+
+            yield f"data: {json.dumps(role_chunk)}\n\n"
+
+            finish_reason = "stop"
+
+            try:
+                async for chunk in provider_stream:
+                    if not chunk.choices:
+                        continue
+
+                    choice = chunk.choices[0]
+
+                    if choice.delta.content:
+                        output_chunk = {
+                            "id": request_id,
+                            "object": "chat.completion.chunk",
+                            "created": created_time,
+                            "model": actual_model,
+                            "choices": [{
+                                "index": 0,
+                                "delta": {
+                                    "content": choice.delta.content
+                                },
+                                "finish_reason": None
+                            }]
+                        }
+
+                        yield f"data: {json.dumps(output_chunk)}\n\n"
+
+                    if choice.finish_reason:
+                        finish_reason = choice.finish_reason
+
+            except Exception:
+                error_event = {
+                    "error": {
+                        "message": "Provider streaming failed",
+                        "type": "server_error"
+                    }
+                }
+
+                yield f"data: {json.dumps(error_event)}\n\n"
+                return
+
+            final_chunk = {
+                "id": request_id,
+                "object": "chat.completion.chunk",
+                "created": created_time,
+                "model": actual_model,
+                "choices": [{
+                    "index": 0,
+                    "delta": {},
+                    "finish_reason": finish_reason
+                }]
+            }
+
+            yield f"data: {json.dumps(final_chunk)}\n\n"
+            yield "data: [DONE]\n\n"
+
+        return StreamingResponse(
+            generate_stream(),
+            media_type="text/event-stream"
+        )
+
+    # NORMAL RESPONSE WITH RETRIES, FALLBACK AND CIRCUIT BREAKER
+    response = None
+    last_error = None
+
+    for candidate_client, candidate_model, candidate_provider in provider_candidates:
+
+        breaker = circuit_breakers[candidate_provider]
+
+        # Check circuit breaker before contacting provider
+        allowed = await breaker.allow_request()
+
+        if not allowed:
+            print(
+                f"Circuit OPEN for {candidate_provider}. "
+                "Skipping provider."
+            )
+            continue
+
+        candidate_parameters = {
+            "model": candidate_model,
+            "messages": messages,
+        }
+
+        if request.temperature is not None:
+            candidate_parameters["temperature"] = request.temperature
+
+        if request.max_tokens is not None:
+            if candidate_provider == "openai":
+                candidate_parameters["max_completion_tokens"] = request.max_tokens
+            else:
+                candidate_parameters["max_tokens"] = request.max_tokens
+
+        provider_succeeded = False
+
+        for attempt in range(3):
+            try:
+                print(
+                    f"Trying {candidate_provider}, "
+                    f"attempt {attempt + 1}/3"
+                )
+
+                response = await candidate_client.chat.completions.create(
+                    **candidate_parameters
+                )
+
+                provider = candidate_provider
+                actual_model = candidate_model
+
+                provider_succeeded = True
+
+                await breaker.record_success()
+
+                print(f"Successful provider: {provider}")
+                break
+
+            except Exception as error:
+                last_error = error
+
+                print(
+                    f"{candidate_provider} failed: "
+                    f"{type(error).__name__}: {error}"
+                )
+
+                if not is_retryable_error(error):
+                    print("Permanent error. Moving to next provider.")
+                    break
+
+                if attempt < 2:
+                    delay = 2 ** attempt
+                    print(f"Retrying in {delay} seconds...")
+                    await asyncio.sleep(delay)
+
+        if provider_succeeded:
+            break
+
+        # Count one failed provider request cycle, not every individual retry.
+        await breaker.record_failure()
+
+    if response is None:
+        raise HTTPException(
+            status_code=502,
+            detail="All available AI providers failed or are unavailable."
+        )
+
+    # Unindented so it runs when response succeeds
+    usage = response.usage
+
+    if usage:
+        prompt_tokens = usage.prompt_tokens
+        completion_tokens = usage.completion_tokens
+        total_tokens = usage.total_tokens
+    else:
+        prompt_tokens = 0
+        completion_tokens = 0
+        total_tokens = 0
+
+    return {
+        "id": request_id,
+        "object": "chat.completion",
+        "created": created_time,
+        "model": actual_model,
+        "choices": [{
+            "index": 0,
+            "message": {
+                "role": "assistant",
+                "content": response.choices[0].message.content
+            },
+            "finish_reason": response.choices[0].finish_reason
+        }],
+        "usage": {
+            "prompt_tokens": prompt_tokens,
+            "completion_tokens": completion_tokens,
+            "total_tokens": total_tokens
+        }
+    }
+@app.get("/health/providers")
+async def provider_health():
+
+    return {
+        "openai": await circuit_breakers["openai"].get_status(),
+        "gemini": await circuit_breakers["gemini"].get_status()
+    }
